@@ -1,0 +1,224 @@
+@import "tailwindcss";
+
+:root {
+  --paper: #F2F2F0;
+  --paper-alt: #FFFFFF;
+  --ink: #1C1C1C;
+  --ink-muted: #555555;
+  --ink-subtle: #777777;
+  --rule-strong: #222222;
+  --rule-soft: #C8C8C8;
+  --font-display: "Bodoni Moda", "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-serif: "Newsreader", "Cormorant Garamond", Georgia, serif;
+  --font-nav: "Cormorant Garamond", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  background-color: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-serif);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  background-color: var(--paper);
+  /* Subtle vintage newsprint paper grain */
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  color: var(--ink);
+  overflow-x: clip;
+}
+
+section[id],
+footer[id] {
+  scroll-margin-top: 3.75rem;
+}
+
+::selection {
+  background-color: var(--ink);
+  color: var(--paper-alt);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-nav {
+  font-family: var(--font-nav);
+}
+
+.font-mono-meta {
+  font-family: var(--font-mono);
+}
+
+/* Classic newspaper double-line divider */
+.rule-double {
+  border-top: 2px solid var(--rule-strong);
+  border-bottom: 1px solid var(--rule-strong);
+  height: 5px;
+}
+
+/* Hide horizontal scrollbar on mobile touch scroller while preserving usability */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: var(--ink);
+  color: var(--paper-alt);
+  padding: 0.75rem 1.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+}
+
+.stacked-deck-card {
+  transition:
+    transform 580ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 580ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stacked-deck-card {
+    transition: none;
+  }
+}
+
+/* Global lightweight typography animations (once-only CSS transitions) */
+.reveal-heading {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  letter-spacing: 0.03em;
+  transition:
+    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    letter-spacing 750ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-heading.is-revealed {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  letter-spacing: inherit;
+}
+
+.reveal-body {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+  transition:
+    opacity 600ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-body.is-revealed {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+/* Navigation link hover underline + subtle tracking */
+.nav-link-editorial {
+  position: relative;
+  transition:
+    color 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    letter-spacing 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-link-editorial::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1px;
+  background-color: var(--rule-strong);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-link-editorial:hover {
+  letter-spacing: 0.085em;
+}
+
+.nav-link-editorial:hover::after,
+.nav-link-editorial[data-active="true"]::after {
+  transform: scaleX(1);
+}
+
+/* Button label & arrow micro-interaction */
+.btn-editorial .btn-label,
+.btn-editorial .btn-arrow {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-editorial:hover .btn-label {
+  transform: translateX(1px);
+}
+
+.btn-editorial:hover .btn-arrow {
+  transform: translateX(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal-heading,
+  .reveal-body {
+    opacity: 1;
+    transform: none;
+    letter-spacing: inherit;
+    transition: none;
+  }
+
+  .nav-link-editorial,
+  .nav-link-editorial::after,
+  .btn-editorial .btn-label,
+  .btn-editorial .btn-arrow {
+    transition: none;
+  }
+}
+
+/* 3D Folded Newspaper Intro Utilities */
+.newspaper-scene {
+  perspective: 1800px;
+}
+
+.newspaper-3d-sheet {
+  transform-style: preserve-3d;
+}
+
+.newspaper-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.newspaper-face-back {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: rotateY(180deg);
+}
+
+.newspaper-face-back-x {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: rotateX(180deg);
+}
+
+.newspaper-texture {
+  background-color: #efece4;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E");
+}
