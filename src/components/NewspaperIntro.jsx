@@ -1,58 +1,462 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { HERO_DATA, MASTHEAD } from '../data/portfolioData';
-import { FourPointStar } from './StarDivider';
 
-/**
- * 5-stage 3D folded newspaper opening sequence:
- * 0: Closed folded newspaper in centre
- * 1: Top horizontal fold lifts open around its crease
- * 2: Right wing unfolds outward
- * 3: Left wing unfolds outward -> full broadsheet open
- * 4: Smooth fade into the live portfolio
- */
-export default function NewspaperIntro({ onComplete }) {
-  const [stage, setStage] = useState(0);
-  const [reducedMotion] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const COLS = 34;
+const ROWS = 24;
+const TOTAL_DURATION_MS = 3400;
+
+const VERTEX_SHADER = `
+  attribute vec3 aPosition;
+  attribute vec3 aNormal;
+  attribute vec2 aTexCoord;
+
+  uniform mat4 uProjection;
+  uniform mat4 uModelView;
+
+  varying vec2 vTexCoord;
+  varying vec3 vNormal;
+
+  void main() {
+    vTexCoord = aTexCoord;
+    vNormal = normalize(aNormal);
+    gl_Position = uProjection * uModelView * vec4(aPosition, 1.0);
+  }
+`;
+
+const FRAGMENT_SHADER = `
+  precision mediump float;
+
+  uniform sampler2D uTexture;
+  uniform float uCrumple;
+
+  varying vec2 vTexCoord;
+  varying vec3 vNormal;
+
+  void main() {
+    vec4 texColor = texture2D(uTexture, vTexCoord);
+    vec3 lightDir = normalize(vec3(-0.35, 0.55, 0.85));
+    float diff = max(dot(normalize(vNormal), lightDir), 0.0);
+
+    // Subtle paper shading: strong crease depth when crumpled, flat & crisp when open
+    float ambient = mix(0.98, 0.42, uCrumple);
+    float diffuseWeight = mix(0.02, 0.65, uCrumple);
+    float lighting = clamp(ambient + diff * diffuseWeight, 0.28, 1.05);
+
+    gl_FragColor = vec4(texColor.rgb * lighting, texColor.a);
+  }
+`;
+
+function createPerspectiveMatrix(fovRad, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovRad / 2);
+  const nf = 1 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) * nf, -1,
+    0, 0, 2 * far * near * nf, 0,
+  ]);
+}
+
+function createTranslationMatrix(tx, ty, tz) {
+  return new Float32Array([
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    tx, ty, tz, 1,
+  ]);
+}
+
+function compileShader(gl, type, src) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, src);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+function buildNewspaperTextureCanvas(profileImg) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 820;
+  const ctx = canvas.getContext('2d');
+
+  // Off-white newspaper base
+  ctx.fillStyle = '#efece4';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Subtle paper grain
+  for (let i = 0; i < 6500; i++) {
+    const x = Math.random() * canvas.width;
+    const y = Math.random() * canvas.height;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.03)' : 'rgba(255,255,255,0.05)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Outer border
+  ctx.strokeStyle = '#222222';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(24, 24, canvas.width - 48, canvas.height - 48);
+
+  // Top nav bar mock
+  ctx.fillStyle = '#1c1c1c';
+  ctx.font = '700 22px Georgia, serif';
+  ctx.fillText(MASTHEAD.title, 48, 66);
+
+  ctx.font = '600 13px Georgia, serif';
+  ctx.fillStyle = '#555555';
+  ctx.fillText(
+    'HOME   ·   ABOUT ME   ·   TECHNICAL SKILLS   ·   FEATURED PROJECTS   ·   EXPERIENCE   ·   CONTACT',
+    310,
+    64
+  );
+
+  ctx.strokeStyle = '#222222';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(48, 84);
+  ctx.lineTo(canvas.width - 48, 84);
+  ctx.stroke();
+
+  // Left hero headline
+  ctx.fillStyle = '#1c1c1c';
+  ctx.font = '600 72px Georgia, serif';
+  ctx.fillText(HERO_DATA.headlineLine1, 48, 210);
+  ctx.fillText(HERO_DATA.headlineLine2, 48, 292);
+
+  // Divider with star
+  ctx.beginPath();
+  ctx.moveTo(48, 336);
+  ctx.lineTo(380, 336);
+  ctx.moveTo(420, 336);
+  ctx.lineTo(750, 336);
+  ctx.stroke();
+
+  ctx.font = '20px Georgia, serif';
+  ctx.fillText('✦', 392, 343);
+
+  // Newspaper information strip
+  ctx.beginPath();
+  ctx.moveTo(48, 385);
+  ctx.lineTo(750, 385);
+  ctx.moveTo(48, 422);
+  ctx.lineTo(750, 422);
+  ctx.stroke();
+
+  ctx.font = '500 13px monospace';
+  ctx.fillStyle = '#222222';
+  ctx.fillText(MASTHEAD.location.toUpperCase(), 48, 408);
+  ctx.fillText(MASTHEAD.kicker, 250, 408);
+  ctx.fillText(MASTHEAD.edition.toUpperCase(), 595, 408);
+
+  // Lower columns (About Me & Technical Skills)
+  ctx.font = '600 26px Georgia, serif';
+  ctx.fillText('✦  ABOUT ME', 48, 476);
+  ctx.fillText('✦  TECHNICAL SKILLS', 415, 476);
+
+  ctx.beginPath();
+  ctx.moveTo(395, 452);
+  ctx.lineTo(395, 760);
+  ctx.stroke();
+
+  ctx.font = '16px Georgia, serif';
+  ctx.fillStyle = '#333333';
+  const aboutLines = [
+    'I am Swathi M., a B.Tech Artificial Intelligence',
+    'and Machine Learning student at Hindusthan',
+    'College of Engineering and Technology.',
+    'My work centers on practical AI applications,',
+    'Python programming, and web development.',
+  ];
+  aboutLines.forEach((line, i) => {
+    ctx.fillText(line, 48, 520 + i * 28);
   });
 
+  const skillsLeft = ['Python', 'Java', 'Artificial Intelligence', 'Machine Learning', 'Generative AI', 'Deep Learning', 'HTML'];
+  const skillsRight = ['CSS', 'JavaScript', 'React', 'SQL / SQLite', 'Git and GitHub', 'VS Code', 'Antigravity'];
+  skillsLeft.forEach((s, i) => ctx.fillText(`•  ${s}`, 415, 520 + i * 32));
+  skillsRight.forEach((s, i) => ctx.fillText(`•  ${s}`, 595, 520 + i * 32));
+
+  // Right portrait frame
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(790, 120, 355, 635);
+  ctx.strokeStyle = '#222222';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(790, 120, 355, 635);
+
+  if (profileImg && profileImg.complete && profileImg.naturalWidth > 0) {
+    ctx.save();
+    ctx.filter = 'grayscale(100%) contrast(88%) brightness(106%)';
+    const boxW = 335;
+    const boxH = 615;
+    const scale = Math.min(boxW / profileImg.naturalWidth, boxH / profileImg.naturalHeight);
+    const drawW = profileImg.naturalWidth * scale;
+    const drawH = profileImg.naturalHeight * scale;
+    const drawX = 800 + (boxW - drawW) / 2;
+    const drawY = 130;
+    ctx.drawImage(profileImg, drawX, drawY, drawW, drawH);
+    ctx.restore();
+  }
+
+  return canvas;
+}
+
+// Deterministic pseudo-random helper for irregular hand-crushed creases
+function hash2(x, y) {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+export default function NewspaperIntro({ onComplete }) {
+  const canvasRef = useRef(null);
+  const [fadingOut, setFadingOut] = useState(false);
+
   useEffect(() => {
-    if (reducedMotion) {
-      const t1 = setTimeout(() => setStage(4), 120);
-      const t2 = setTimeout(() => onComplete(), 480);
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-      };
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setFadingOut(true);
+      const t = setTimeout(onComplete, 350);
+      return () => clearTimeout(t);
     }
 
-    const timers = [
-      setTimeout(() => setStage(1), 420),   // Stage 2: Top fold lifts
-      setTimeout(() => setStage(2), 1220),  // Stage 3a: Right wing unfolds
-      setTimeout(() => setStage(3), 1620),  // Stage 3b: Left wing unfolds (full open)
-      setTimeout(() => setStage(4), 2750),  // Stage 5: Smoothly enter portfolio
-      setTimeout(() => onComplete(), 3350), // Unmount overlay
-    ];
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      onComplete();
+      return;
+    }
 
-    return () => timers.forEach(clearTimeout);
-  }, [onComplete, reducedMotion]);
+    const gl = canvas.getContext('webgl', { alpha: true, antialias: true });
+    if (!gl) {
+      onComplete();
+      return;
+    }
+
+    const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
+    const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
+    if (!vs || !fs) {
+      onComplete();
+      return;
+    }
+
+    const program = gl.createProgram();
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    gl.useProgram(program);
+
+    const numVerts = (COLS + 1) * (ROWS + 1);
+    const positions = new Float32Array(numVerts * 3);
+    const normals = new Float32Array(numVerts * 3);
+    const texCoords = new Float32Array(numVerts * 2);
+    const crumpleOffsets = new Float32Array(numVerts * 3);
+    const indices = [];
+
+    for (let r = 0; r <= ROWS; r++) {
+      for (let c = 0; c <= COLS; c++) {
+        const idx = r * (COLS + 1) + c;
+        const u = c / COLS;
+        const v = r / ROWS;
+        texCoords[idx * 2] = u;
+        texCoords[idx * 2 + 1] = v;
+
+        // Multi-frequency hand-crushed displacement per vertex
+        const n1 = hash2(c * 0.7, r * 0.7) - 0.5;
+        const n2 = Math.sin(u * 13.0 + v * 9.0) * 0.45 + Math.cos(u * 21.0 - v * 17.0) * 0.35;
+        const edgeDist = Math.hypot(u - 0.5, v - 0.5);
+
+        crumpleOffsets[idx * 3] = n1 * 0.38 + Math.sin(v * 11.0) * 0.14;
+        crumpleOffsets[idx * 3 + 1] = (hash2(r * 1.3, c * 0.9) - 0.5) * 0.34 + Math.cos(u * 10.0) * 0.12;
+        crumpleOffsets[idx * 3 + 2] = (n1 * 0.75 + n2 * 0.55) * (0.65 + edgeDist * 0.8);
+      }
+    }
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const i0 = r * (COLS + 1) + c;
+        const i1 = i0 + 1;
+        const i2 = i0 + (COLS + 1);
+        const i3 = i2 + 1;
+        indices.push(i0, i2, i1, i1, i2, i3);
+      }
+    }
+
+    const posBuffer = gl.createBuffer();
+    const normBuffer = gl.createBuffer();
+    const texBuffer = gl.createBuffer();
+    const idxBuffer = gl.createBuffer();
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, texBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, texCoords, gl.STATIC_DRAW);
+    const aTexCoord = gl.getAttribLocation(program, 'aTexCoord');
+    gl.enableVertexAttribArray(aTexCoord);
+    gl.vertexAttribPointer(aTexCoord, 2, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+
+    const aPosition = gl.getAttribLocation(program, 'aPosition');
+    const aNormal = gl.getAttribLocation(program, 'aNormal');
+    const uProjection = gl.getUniformLocation(program, 'uProjection');
+    const uModelView = gl.getUniformLocation(program, 'uModelView');
+    const uCrumple = gl.getUniformLocation(program, 'uCrumple');
+
+    // Create texture (re-upload once profile.jpg loads)
+    const texture = gl.createTexture();
+    const uploadTexture = (img) => {
+      const texCanvas = buildNewspaperTextureCanvas(img);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texCanvas);
+    };
+
+    const profileImg = new Image();
+    profileImg.src = '/images/profile.jpg';
+    profileImg.onload = () => uploadTexture(profileImg);
+    uploadTexture(profileImg);
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    let rafId = null;
+    let finished = false;
+    const startTime = performance.now();
+
+    const render = (now) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / TOTAL_DURATION_MS);
+
+      // Scene 1 (0..0.16): tightly crumpled ball
+      // Scene 2 (0.16..0.50): loosening & corners stretching
+      // Scene 3 (0.50..0.88): spreading into flat sheet
+      // Scene 4 (0.88..1.00): completely flat rectangular newspaper
+      let crumple = 1;
+      if (t > 0.16) {
+        const p = Math.min(1, (t - 0.16) / 0.72);
+        const eased = 1 - Math.pow(1 - p, 2.6);
+        crumple = 1 - eased;
+      }
+
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      const planeW = aspect < 1 ? 2.1 : 3.2;
+      const planeH = planeW * (820 / 1200);
+
+      // Update mesh vertex positions
+      for (let r = 0; r <= ROWS; r++) {
+        for (let c = 0; c <= COLS; c++) {
+          const idx = r * (COLS + 1) + c;
+          const u = c / COLS - 0.5;
+          const v = 0.5 - r / ROWS;
+
+          const edgeWeight = Math.min(1, Math.hypot(u, v) * 1.6);
+          // Squeeze inward into a ball when crumple -> 1
+          const squeeze = 1 - crumple * (0.62 + 0.16 * edgeWeight);
+
+          const baseX = u * planeW * squeeze;
+          const baseY = v * planeH * squeeze;
+
+          // Curl outer corners inward during Scene 1 & 2
+          const curlZ = -Math.pow(edgeWeight, 2) * crumple * 0.55;
+
+          positions[idx * 3] = baseX + crumpleOffsets[idx * 3] * crumple * 1.25;
+          positions[idx * 3 + 1] = baseY + crumpleOffsets[idx * 3 + 1] * crumple * 1.1;
+          positions[idx * 3 + 2] = crumpleOffsets[idx * 3 + 2] * crumple * 0.95 + curlZ;
+        }
+      }
+
+      // Recompute smooth vertex normals for realistic crease lighting
+      for (let r = 0; r <= ROWS; r++) {
+        for (let c = 0; c <= COLS; c++) {
+          const idx = r * (COLS + 1) + c;
+          const l = r * (COLS + 1) + Math.max(0, c - 1);
+          const ri = r * (COLS + 1) + Math.min(COLS, c + 1);
+          const d = Math.min(ROWS, r + 1) * (COLS + 1) + c;
+          const up = Math.max(0, r - 1) * (COLS + 1) + c;
+
+          const dxX = positions[ri * 3] - positions[l * 3];
+          const dxY = positions[ri * 3 + 1] - positions[l * 3 + 1];
+          const dxZ = positions[ri * 3 + 2] - positions[l * 3 + 2];
+
+          const dyX = positions[up * 3] - positions[d * 3];
+          const dyY = positions[up * 3 + 1] - positions[d * 3 + 1];
+          const dyZ = positions[up * 3 + 2] - positions[d * 3 + 2];
+
+          let nx = dxY * dyZ - dxZ * dyY;
+          let ny = dxZ * dyX - dxX * dyZ;
+          let nz = dxX * dyY - dxY * dyX;
+          const len = Math.hypot(nx, ny, nz) || 1;
+          normals[idx * 3] = nx / len;
+          normals[idx * 3 + 1] = ny / len;
+          normals[idx * 3 + 2] = nz / len;
+        }
+      }
+
+      gl.clearColor(0.949, 0.949, 0.941, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+
+      const proj = createPerspectiveMatrix(Math.PI / 4, aspect, 0.1, 20.0);
+      const camZ = aspect < 1 ? -4.2 : -3.5;
+      const mv = createTranslationMatrix(0, 0, camZ);
+
+      gl.uniformMatrix4fv(uProjection, false, proj);
+      gl.uniformMatrix4fv(uModelView, false, mv);
+      gl.uniform1f(uCrumple, crumple);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(aPosition);
+      gl.vertexAttribPointer(aPosition, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, normBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, normals, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(aNormal);
+      gl.vertexAttribPointer(aNormal, 3, gl.FLOAT, false, 0, 0);
+
+      gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
+
+      if (t < 1) {
+        rafId = requestAnimationFrame(render);
+      } else if (!finished) {
+        finished = true;
+        setFadingOut(true);
+        setTimeout(onComplete, 550);
+      }
+    };
+
+    rafId = requestAnimationFrame(render);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, [onComplete]);
 
   const handleSkip = () => {
-    setStage(4);
-    setTimeout(() => onComplete(), 250);
+    setFadingOut(true);
+    setTimeout(onComplete, 250);
   };
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Newspaper portfolio opening"
-      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[var(--paper)] px-3 py-6 transition-opacity duration-600 ease-out sm:px-8 ${
-        stage >= 4 ? 'pointer-events-none opacity-0' : 'opacity-100'
+      aria-label="Crumpled newspaper portfolio opening"
+      className={`fixed inset-0 z-50 overflow-hidden bg-[var(--paper)] transition-opacity duration-550 ease-out ${
+        fadingOut ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
     >
-      {/* Skip control */}
+      <canvas ref={canvasRef} className="block h-full w-full" />
       <button
         type="button"
         onClick={handleSkip}
@@ -60,186 +464,6 @@ export default function NewspaperIntro({ onComplete }) {
       >
         Skip Intro &rarr;
       </button>
-
-      {/* 3D Perspective Stage */}
-      <div className="newspaper-scene w-full max-w-[960px]">
-        <div
-          className="newspaper-3d-sheet relative mx-auto w-full transition-transform duration-900 ease-out"
-          style={{
-            transform:
-              stage === 0
-                ? 'scale(0.82) rotateX(14deg) rotateZ(-1.5deg)'
-                : stage === 1
-                  ? 'scale(0.88) rotateX(8deg) rotateZ(-0.5deg)'
-                  : 'scale(1) rotateX(0deg) rotateZ(0deg)',
-          }}
-        >
-          {/* Multi-layer paper thickness shadow underneath */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-3 -bottom-3 h-6 bg-black/15 blur-md transition-opacity duration-700"
-            style={{ opacity: stage >= 3 ? 0.45 : 0.8 }}
-          />
-
-          {/* Three-column broadsheet structure: Left Wing + Center Sheet + Right Wing */}
-          <div className="newspaper-3d-sheet relative grid grid-cols-12 border border-[var(--rule-strong)] bg-[#efece4] shadow-[0_18px_40px_rgba(0,0,0,0.14)]">
-            {/* LEFT WING (folds inward over center initially) */}
-            <div
-              className="newspaper-3d-sheet relative col-span-4 border-r border-[var(--rule-soft)]"
-              style={{
-                transformOrigin: 'right center',
-                transform: stage < 3 ? 'rotateY(174deg)' : 'rotateY(0deg)',
-                transition: 'transform 950ms cubic-bezier(0.22, 1, 0.36, 1)',
-                zIndex: stage < 3 ? 30 : 10,
-              }}
-            >
-              {/* Front face of Left Wing (visible when open) */}
-              <div className="newspaper-face newspaper-texture flex h-full flex-col justify-between p-3 sm:p-6">
-                <div>
-                  <p className="font-mono-meta text-[9px] uppercase tracking-widest text-[var(--ink-muted)] sm:text-[10px]">
-                    {MASTHEAD.location}
-                  </p>
-                  <div className="my-2 border-t border-[var(--rule-strong)]" />
-                  <p className="font-display text-xl leading-none font-medium tracking-tight text-[var(--ink)] uppercase sm:text-4xl lg:text-5xl">
-                    MEET THE
-                  </p>
-                  <p className="mt-1 font-display text-xl leading-none font-medium tracking-tight text-[var(--ink)] uppercase sm:text-4xl lg:text-5xl">
-                    BEHIND
-                  </p>
-                </div>
-
-                <div className="mt-4 border-t border-[var(--rule-soft)] pt-2">
-                  <p className="font-editorial text-[10px] leading-snug text-[var(--ink-muted)] sm:text-xs">
-                    B.Tech AI &amp; ML · Practical AI systems, Python &amp; web engineering.
-                  </p>
-                </div>
-              </div>
-
-              {/* Underside / back face of Left Wing (visible while folded & unfolding) */}
-              <div className="newspaper-face-back newspaper-texture absolute inset-0 flex flex-col justify-between border border-[var(--rule-strong)] p-3 shadow-inner sm:p-5">
-                <div className="flex items-center justify-between border-b border-[var(--rule-strong)] pb-1.5 font-mono-meta text-[8px] uppercase tracking-widest text-[var(--ink-muted)] sm:text-[10px]">
-                  <span>Edition 2026</span>
-                  <span>Fold I</span>
-                </div>
-                <div className="my-auto text-center">
-                  <p className="font-display text-lg font-medium tracking-tight text-[var(--ink)] uppercase sm:text-3xl">
-                    {MASTHEAD.title}
-                  </p>
-                  <p className="mt-1 font-editorial text-[10px] italic text-[var(--ink-muted)] sm:text-xs">
-                    {MASTHEAD.subtitle}
-                  </p>
-                </div>
-                <div className="border-t border-[var(--rule-soft)] pt-1.5 font-mono-meta text-[8px] uppercase tracking-wider text-[var(--ink-subtle)] sm:text-[9px]">
-                  {MASTHEAD.kicker}
-                </div>
-              </div>
-            </div>
-
-            {/* CENTER SHEET (with top horizontal fold flap) */}
-            <div className="newspaper-3d-sheet relative col-span-4">
-              {/* Top Horizontal Fold Flap */}
-              <div
-                className="newspaper-3d-sheet relative h-full"
-                style={{
-                  transformOrigin: 'bottom center',
-                  transform: stage < 1 ? 'rotateX(-174deg)' : 'rotateX(0deg)',
-                  transition: 'transform 850ms cubic-bezier(0.22, 1, 0.36, 1)',
-                  zIndex: stage < 1 ? 35 : 10,
-                }}
-              >
-                {/* Front face of Center Sheet */}
-                <div className="newspaper-face newspaper-texture flex h-full min-h-[220px] flex-col justify-between p-3 sm:min-h-[320px] sm:p-6">
-                  <div>
-                    <div className="flex items-center justify-between font-mono-meta text-[8px] uppercase tracking-widest text-[var(--ink-muted)] sm:text-[10px]">
-                      <span>{MASTHEAD.title}</span>
-                      <span>2026</span>
-                    </div>
-                    <div className="my-2 border-t border-[var(--rule-strong)]" />
-                    <p className="font-display text-xl leading-none font-medium tracking-tight text-[var(--ink)] uppercase sm:text-4xl lg:text-5xl">
-                      MIND
-                    </p>
-                    <p className="mt-1 font-display text-xl leading-none font-medium tracking-tight text-[var(--ink)] uppercase sm:text-4xl lg:text-5xl">
-                      THE MACHINE
-                    </p>
-                  </div>
-
-                  <div className="my-3 flex items-center gap-2">
-                    <div className="h-[1px] flex-1 bg-[var(--rule-strong)]" />
-                    <FourPointStar className="h-3 w-3" />
-                    <div className="h-[1px] flex-1 bg-[var(--rule-strong)]" />
-                  </div>
-
-                  <div className="border-t border-[var(--rule-strong)] pt-2 font-mono-meta text-[8px] uppercase tracking-wider text-[var(--ink)] sm:text-[10px]">
-                    {MASTHEAD.kicker}
-                  </div>
-                </div>
-
-                {/* Underside / back face of Top Horizontal Flap (visible when closed) */}
-                <div className="newspaper-face-back-x newspaper-texture absolute inset-0 flex flex-col justify-between border border-[var(--rule-strong)] p-3 sm:p-5">
-                  <div className="border-b border-[var(--rule-strong)] pb-1.5 font-mono-meta text-[8px] uppercase tracking-widest text-[var(--ink-muted)] sm:text-[10px]">
-                    {MASTHEAD.edition}
-                  </div>
-                  <div className="my-auto text-center">
-                    <FourPointStar className="mx-auto mb-2 h-3.5 w-3.5" />
-                    <p className="font-display text-base font-medium tracking-tight text-[var(--ink)] uppercase sm:text-2xl">
-                      {MASTHEAD.title}
-                    </p>
-                    <p className="mt-1 font-mono-meta text-[8px] uppercase tracking-widest text-[var(--ink-muted)] sm:text-[10px]">
-                      Opening Edition
-                    </p>
-                  </div>
-                  <div className="border-t border-[var(--rule-soft)] pt-1.5 text-center font-editorial text-[9px] italic text-[var(--ink-subtle)]">
-                    Unfolding...
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* RIGHT WING (folds inward over center initially) */}
-            <div
-              className="newspaper-3d-sheet relative col-span-4 border-l border-[var(--rule-soft)]"
-              style={{
-                transformOrigin: 'left center',
-                transform: stage < 2 ? 'rotateY(-174deg)' : 'rotateY(0deg)',
-                transition: 'transform 950ms cubic-bezier(0.22, 1, 0.36, 1)',
-                zIndex: stage < 2 ? 28 : 10,
-              }}
-            >
-              {/* Front face of Right Wing (reveals framed portrait) */}
-              <div className="newspaper-face newspaper-texture flex h-full flex-col justify-between p-3 sm:p-5">
-                <div className="border border-[var(--rule-strong)] bg-white p-1">
-                  <img
-                    src="/images/profile.jpg"
-                    alt={HERO_DATA.bylineName}
-                    className="mx-auto block h-auto max-h-[190px] w-full object-contain grayscale contrast-[0.88] brightness-[1.06] sm:max-h-[250px]"
-                  />
-                </div>
-                <p className="mt-2 text-right font-mono-meta text-[8px] uppercase tracking-widest text-[var(--ink-muted)] sm:text-[10px]">
-                  {MASTHEAD.edition}
-                </p>
-              </div>
-
-              {/* Underside / back face of Right Wing */}
-              <div className="newspaper-face-back newspaper-texture absolute inset-0 flex flex-col justify-between border border-[var(--rule-strong)] p-3 shadow-inner sm:p-5">
-                <div className="flex items-center justify-between border-b border-[var(--rule-strong)] pb-1.5 font-mono-meta text-[8px] uppercase tracking-widest text-[var(--ink-muted)] sm:text-[10px]">
-                  <span>Fold II</span>
-                  <span>AI &amp; ML</span>
-                </div>
-                <div className="space-y-1.5 py-2">
-                  <div className="h-[1px] bg-[var(--rule-soft)]" />
-                  <p className="font-editorial text-[9px] leading-snug text-[var(--ink-muted)] sm:text-xs">
-                    Featured Projects · Technical Skills · Experience
-                  </p>
-                  <div className="h-[1px] bg-[var(--rule-soft)]" />
-                </div>
-                <div className="font-mono-meta text-[8px] uppercase tracking-widest text-[var(--ink-subtle)] sm:text-[9px]">
-                  {MASTHEAD.location}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
